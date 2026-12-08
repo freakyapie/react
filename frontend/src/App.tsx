@@ -1,56 +1,20 @@
-import { FilmCard } from "./FilmCard.tsx"
-import { BookCard } from "./FilmCard.tsx";
-import UserStatus from "./UserStatus";
+import { FilmCard } from "./components/FilmCard.tsx"
+import UserStatus from "./components/UserStatus.tsx";
 import { useState } from "react";
 import { useEffect } from "react";
-import { Routes, Route, Navigate } from "react-router";
+import { Routes, Route, Navigate, useLocation } from "react-router";
 import "./App.css";
 import Header from "./components/Header.tsx";
 import Navbar from "./components/Navbar.tsx";
 import Search from "./components/Search.tsx";
-
-
-interface HealthResponse {
-  status: string;
-};
-
-interface PublicMovie {
-  name: string;
-  year: number;
-  summary: string;
-};
-
-
-export interface Movie {
-  id: number;
-  name: string;
-  year: number;
-  summary: string;
-  isWatched: boolean;
-};
-
-export type CreateMovie = Omit<Movie, "id">;
-
-interface LoginCredentials {
-  username: string;
-  password: string;
-}
-
-interface TokenResponse {
-  access_token: string;
-  token_type: string;
-  expires_in: number;
-}
-
-interface User {
-  id: number;
-  username: string;
-  isOnline: boolean;
-}
+import type { LoginCredentials, Movie, CreateMovie, User, TokenResponse, HealthResponse, PublicMovie } from "./Types";
 
 function App() {
   const [moviesArray, setMoviesArray] = useState<Movie[]>([]);
+  const location = useLocation();
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [movieName, setMovieName] = useState("");
   const [movieYear, setMovieYear] = useState<number | "">("");
@@ -60,22 +24,11 @@ function App() {
   const [searchTerm, setSearchTerm] = useState("");
   const [editingMovie, setEditingMovie] = useState<Movie | null>(null);
   const [showEditWarning, setShowEditWarning] = useState(false);
-  const [token, setToken] = useState<string | null>(() => {
-  const savedToken = localStorage.getItem("token");
-  const savedExpiry = Number(localStorage.getItem("expiresAt"));
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
 
-  if (savedToken && savedExpiry > Date.now()) {
-    return savedToken;
-  }
+  const [token, setToken] = useState<string | null>(null);
 
-  localStorage.removeItem("token");
-  localStorage.removeItem("expiresAt");
-  return null;
-  });
-  const [expiresAt, setExpiresAt] = useState<number | null>(() => {
-  const savedExpiry = localStorage.getItem("expiresAt");
-  return savedExpiry ? Number(savedExpiry) : null;
-  });
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
 
   //PUBLIC API
   async function getHealthResponse(): Promise< HealthResponse | null> {
@@ -93,8 +46,6 @@ function App() {
       setError(err instanceof Error ? err.message: "Something went wrong")
     } return null;
   };
-
-
 
   async function getPublicMovies(): Promise<PublicMovie[] | null> {
     try {
@@ -125,11 +76,30 @@ function App() {
       setError(null);
 
       try {
-        const response = await fetch("http://localhost:8000/api/movies", {
+        const params = new URLSearchParams();
+        params.set("search", debouncedSearchTerm);
+        if (filter === "Watched") {
+          params.set("watched", "true");
+        } else if (filter === "Unwatched") {
+          params.set("watched", "false");
+        };
+
+        if (location.pathname === "/watched") {
+          params.set("watched", "true");
+        };
+
+        const response = await fetch(`http://localhost:8000/api/movies?${params.toString()}`, {
           headers: {
             "Authorization": "Bearer " + token,
           },
         });
+
+        if (response.status === 401) {
+          setToken(null);
+          setExpiresAt(null);
+          setMoviesArray([]);
+          throw new Error("Session expired. Please login again");
+        }
 
         if (!response.ok) {
           throw new Error("Failed to fetch movies");
@@ -145,7 +115,7 @@ function App() {
       }
     }
     fetchMovies();
-  }, [token]);
+  }, [token, filter, debouncedSearchTerm, location.pathname]);
 
   // TOKEN EXPIRY MANAGEMENT
    useEffect(() => {
@@ -157,20 +127,29 @@ function App() {
       setToken(null);
       setExpiresAt(null);
       setMoviesArray([]);
+      setError("Session expired. Please log in again.")
 
-      localStorage.removeItem("token");
-      localStorage.removeItem("expiresAt");
     }, Math.max(remainingTime, 0));
 
       return () => clearTimeout(timeoutId);
     }, [token, expiresAt]);
 
+  // DEBOUNCING
+    useEffect(() => {
+      const timeoutId = setTimeout(() => {
+        setDebouncedSearchTerm(searchTerm);
+      }, 400);
+
+      return () => clearTimeout(timeoutId);
+    }, [searchTerm]);
   // ====================
   // AUTHENTICATION
   // ====================
 
   async function register(credentials: LoginCredentials): Promise<boolean> {
     try {
+      setError(null);
+      setSuccessMessage(null);
       const response = await fetch("http://localhost:8000/api/auth/register", {
         method: "POST",
         headers: {
@@ -179,10 +158,19 @@ function App() {
         body: JSON.stringify(credentials),
       });
 
+      if (response.status === 409) {
+        throw new Error("Username already exists");
+      }
+
+      if (response.status === 422) {
+        throw new Error("Invalid registration details.");
+      }
+
       if (!response.ok) {
         throw new Error("Failed to register");
       }
-      const createdUser: User = await response.json();
+
+      setSuccessMessage("User has been created.");
 
       return true;
     } catch (err) {
@@ -193,6 +181,8 @@ function App() {
 
   async function login(credentials: LoginCredentials): Promise<boolean> {
     try {
+      setError(null);
+      setSuccessMessage(null);
       const response = await fetch("http://localhost:8000/api/auth/login", {
         method: "POST",
         headers: {
@@ -201,18 +191,27 @@ function App() {
         body: JSON.stringify(credentials),
         });
 
-        if (!response.ok) {
-          throw new Error("Failed to login");
-        }
-        const tokenData: TokenResponse = await response.json();
-        const expiresAt = Date.now() + tokenData.expires_in * 1000;
+      if (response.status === 401) {
+        throw new Error("Check your credentials.");
+      }
 
-        setToken(tokenData.access_token);
-        localStorage.setItem("token",(tokenData.access_token));
-        localStorage.setItem("expiresAt", expiresAt.toString());
-        setExpiresAt(expiresAt);
+      if (!response.ok) {
+        throw new Error("Failed to login");
+      }
+      const tokenData: TokenResponse = await response.json();
+      const expiresAt = Date.now() + tokenData.expires_in * 1000;
 
-        return true;
+      setToken(tokenData.access_token);
+      setExpiresAt(expiresAt);
+      const userData = await selfUser(tokenData.access_token);
+
+      if (!userData) {
+        return false;
+      };
+
+      setCurrentUser(userData);
+
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
       return false;
@@ -234,7 +233,8 @@ function App() {
       
       setToken(null)
       setMoviesArray([]);
-      localStorage.removeItem("token");
+      setExpiresAt(null);
+      setCurrentUser(null);
 
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.")
@@ -245,11 +245,11 @@ function App() {
     // USER
     // ====================
 
-  async function selfUser(): Promise<User | null> {
+  async function selfUser(accessToken: string): Promise<User | null> {
     try {
       const response = await fetch("http://localhost:8000/api/users/me", {
         headers: {
-          "Authorization": "Bearer " + token,
+          "Authorization": "Bearer " + accessToken,
         }
       });
 
@@ -265,7 +265,7 @@ function App() {
     } return null;
   };
 
-  async function userStatus(isOnline: boolean):Promise<User | null> {
+  async function updateUserStatus(isOnline: boolean):Promise<User | null> {
     try {
       const response = await fetch("http://localhost:8000/api/users/me/status", {
         method: "PATCH",
@@ -276,11 +276,19 @@ function App() {
         body: JSON.stringify({isOnline}),
       });
 
+      if (response.status === 401) {
+          setToken(null);
+          setExpiresAt(null);
+          setMoviesArray([]);
+          throw new Error("Session expired. Please login again");
+      }
+
       if (!response.ok) {
         throw new Error("Failed to fetch user status.")
       };
 
       const user: User = await response.json()
+      setCurrentUser(user);
 
       return user;
     } catch (err) {
@@ -296,11 +304,20 @@ function App() {
 
   async function getMovie(movieId: number): Promise<Movie | null> {
     try {
-      const response = await fetch(`http://localhost:8000/api/movies/${movieId}` {
+      setError(null);
+      setSuccessMessage(null);
+      const response = await fetch(`http://localhost:8000/api/movies/${movieId}`, {
         headers: {
           "Authorization": "Bearer " + token,
         }
       })
+
+      if (response.status === 401) {
+          setToken(null);
+          setExpiresAt(null);
+          setMoviesArray([]);
+          throw new Error("Session expired. Please login again");
+      };
       
       if (!response.ok) {
           throw new Error("Failed to show the movie");
@@ -317,6 +334,8 @@ function App() {
   // POST - Add movie
   async function addMovie(newMovie: CreateMovie): Promise<boolean> {
     try {
+      setError(null);
+      setSuccessMessage(null);
       const response = await fetch("http://localhost:8000/api/movies", {
         method: "POST",
         headers: {
@@ -326,6 +345,17 @@ function App() {
         body: JSON.stringify(newMovie),
       });
 
+      if (response.status === 409) {
+        throw new Error("This movie already exists.");
+      }
+
+      if (response.status === 401) {
+          setToken(null);
+          setExpiresAt(null);
+          setMoviesArray([]);
+          throw new Error("Session expired. Please login again");
+      }
+
       if (!response.ok) {
         throw new Error("Failed to add movie");
       }
@@ -334,8 +364,11 @@ function App() {
 
       setMoviesArray((prevMovies) => [...prevMovies, createdMovie]);
 
+      setSuccessMessage("Movie added successfully!");
+
       return true;
     } catch (err) {
+      setSuccessMessage(null);
       setError(err instanceof Error ? err.message : "Something went wrong");
       return false;
     }
@@ -380,13 +413,28 @@ function App() {
 
   // DELETE - Delete movie
   async function deleteMovie(movieId: number): Promise<boolean> {
+    const confirmed = window.confirm("Are you sure you want to delete this movie?");
+
+    if (!confirmed) {
+      return false;
+    };
+
     try {
+      setError(null);
+      setSuccessMessage(null);
       const response = await fetch(`http://localhost:8000/api/movies/${movieId}`, {
         method: "DELETE",
         headers: {
           "Authorization": "Bearer " + token
         },
       });
+
+      if (response.status === 401) {
+          setToken(null);
+          setExpiresAt(null);
+          setMoviesArray([]);
+          throw new Error("Session expired. Please login again");
+      }
 
       if (!response.ok) {
         throw new Error("Failed to delete movie");
@@ -396,8 +444,11 @@ function App() {
         prevMovies.filter((movie) => movie.id !== movieId)
         );
 
+      setSuccessMessage("Movie deleted successfully!");
+
       return true;
     } catch (err) {
+      setSuccessMessage(null);
       setError(err instanceof Error ? err.message : "Something went wrong");
       return false;
     }
@@ -414,12 +465,16 @@ function App() {
 
   async function saveMovie(movieId: number): Promise<boolean> {
     try {
+      setError(null);
+      setSuccessMessage(null);
+
       const updatedMovie = {
       name: movieName,
       year: Number(movieYear),
       summary: movieSummary,
       isWatched: checkboxChecked,
-    };
+      };
+
       const response = await fetch(`http://localhost:8000/api/movies/${movieId}`, {
         method: "PUT",
         headers: {
@@ -428,6 +483,13 @@ function App() {
         },
         body: JSON.stringify(updatedMovie)
       });
+
+      if (response.status === 401) {
+          setToken(null);
+          setExpiresAt(null);
+          setMoviesArray([]);
+          throw new Error("Session expired. Please login again");
+      }
 
       if (!response.ok) {
         throw new Error("Failed to save movie");
@@ -450,9 +512,16 @@ function App() {
       );
 
       setEditingMovie(null);
+      setSuccessMessage("Movie has been saved successfully.");
+
+      setMovieName("");
+      setMovieYear("");
+      setMovieSummary("");
+      setCheckboxChecked(false);
 
       return true;
     } catch (err) {
+      setSuccessMessage(null);
       setError(err instanceof Error ? err.message : "Something went wrong");
       return false;
     }
@@ -461,12 +530,28 @@ function App() {
   // PATCH - Toggle watched
   async function toggleWatched(movieId: number): Promise<boolean> {
     try {
+      setError(null);
+      setSuccessMessage(null);
+      const foundMovie = moviesArray.find((movie) => movie.id === movieId);
+      if (!foundMovie) return false;
+
+      const newWatchedStatus = !foundMovie.isWatched;
+
       const response = await fetch(`http://localhost:8000/api/movies/${movieId}/watched`, {
         method: "PATCH",
         headers: {
+          "Content-Type": "application/json",
           "Authorization": "Bearer " + token,
-        }
+        },
+        body: JSON.stringify({ isWatched: newWatchedStatus})
       });
+
+      if (response.status === 401) {
+          setToken(null);
+          setExpiresAt(null);
+          setMoviesArray([]);
+          throw new Error("Session expired. Please login again");
+      }
 
       if (!response.ok) {
         throw new Error("Failed to update watched status");
@@ -477,7 +562,7 @@ function App() {
         if (movie.id === movieId) {
           return {
             ...movie,
-            isWatched: !movie.isWatched
+            isWatched: newWatchedStatus
           };
         }
 
@@ -492,38 +577,6 @@ function App() {
     }
   };
 
-  function filterWatched(movie: Movie) {
-    return movie.isWatched === true;
-  }
-
-  function filterunWatched(movie: Movie) {
-    return movie.isWatched === false;
-  }
-
-
-  const filteredMovies =
-    filter === "all"
-      ? moviesArray
-      : filter === "Watched"
-      ? moviesArray.filter(filterWatched)
-      : moviesArray.filter(filterunWatched);
-
-  const searchedMovies =
-    filteredMovies.filter((movie) => {
-      return (movie.name.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase()) ||
-      movie.summary.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase()))
-  });
-
-  const searchedWatchedMovies = moviesArray
-    .filter(filterWatched)
-    .filter((movie) => {
-      return (
-        movie.name.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase()) ||
-        movie.summary.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase())
-      );
-    });
-
-
   return (
     <>
     <Navbar />
@@ -532,22 +585,10 @@ function App() {
       <Route path="/all" element={
       <main>
         <Header />
-        <label htmlFor= "search"> 
-          Search movies
-        </label>
-        <br />
-        <input
-        type = "text"
-        id= "search"
-        value = {searchTerm}
-        onChange = {(e) => setSearchTerm(e.target.value)}>       
-        </input>
-        {searchTerm && 
-        <button className = "clear-search"
-          id="clearSearch"
-          onClick = {() => setSearchTerm("")}>
-          ✕ Clear Search
-          </button>}
+          <Search 
+            searchTerm={searchTerm}
+            setSearchTerm={setSearchTerm}
+          />
         <br />
 
         <button onClick={() => setFilter("all")}>
@@ -566,7 +607,7 @@ function App() {
         {error && <p>Error: {error}</p>}
         {isLoading && <p>Loading movies...</p>}
           {!isLoading && !error && moviesArray.length !== 0 &&
-          searchedMovies.map((movie) => (
+          moviesArray.map((movie) => (
             <FilmCard
               key={movie.id}
               movie={movie}
@@ -608,8 +649,7 @@ function App() {
       <button onClick={addNewMovie}>
           Add a movie
         </button>
-      <BookCard title= 'Crucial Conversations' author= 'Patterson Grenny' isRead={false}/>
-      <UserStatus />
+      {/* <BookCard title= 'Crucial Conversations' author= 'Patterson Grenny' isRead={false}/> */}
       </main>
       } />
       <Route
@@ -620,8 +660,8 @@ function App() {
             searchTerm={searchTerm}
             setSearchTerm={setSearchTerm}
             />
-            {searchedWatchedMovies.length === 0 && <p>No movies found.</p>}
-            {searchedWatchedMovies.map((movie) => (
+            {moviesArray.length === 0 && <p>No movies found.</p>}
+            {moviesArray.map((movie) => (
               <FilmCard
                 key={movie.name}
                 movie={movie}
@@ -667,7 +707,12 @@ function App() {
       <Route 
       path="/settings"
       element={
-        <UserStatus />
+        <UserStatus register={register}
+        login={login}
+        token={token}
+        logout={logout}
+        error={error}
+        />
       }
       />
     </Routes>

@@ -93,7 +93,7 @@ def create_app(database_path=None, jwt_secret=None, token_minutes=None):
         raise RuntimeError("ACCESS_TOKEN_MINUTES must be positive")
 
     def connect():
-        db = sqlite3.connect(database_path, timeout=10)
+        db = sqlite3.connect(database_path, timeout=10, check_same_thread=False)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         return db

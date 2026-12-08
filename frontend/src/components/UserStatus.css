@@ -1,0 +1,61 @@
+.settings-container {
+  max-width: 420px;
+  margin: 60px auto;
+  padding: 30px;
+  border: 1px solid #e2e2e2;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+}
+
+.settings-container h2 {
+  margin: 0 0 24px;
+  text-align: center;
+  color: #252525;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-form input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid #d5d5d5;
+  border-radius: 7px;
+  font-size: 15px;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.settings-form input:focus {
+  border-color: #6478d3;
+  box-shadow: 0 0 0 3px rgba(100, 120, 211, 0.12);
+}
+
+.settings-buttons {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.settings-buttons button {
+  flex: 1;
+  padding: 11px;
+  border: none;
+  border-radius: 7px;
+  background: #6478d3;
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.settings-buttons button:hover {
+  background: #5065c0;
+  transform: translateY(-1px);
+}
